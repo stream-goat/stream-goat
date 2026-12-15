@@ -1,0 +1,264 @@
+plugins {
+    kotlin("jvm")
+    application
+}
+
+kotlin {
+    jvmToolchain(21)
+    compilerOptions {
+        // We are the host app, like upstream's :app module.
+        optIn.addAll("com.lagradost.cloudstream3.InternalAPI", "com.lagradost.cloudstream3.Prerelease")
+    }
+}
+
+dependencies {
+    implementation(project(":android-shim"))
+    // Translates Dalvik bytecode (classes.dex inside .cs3) to JVM bytecode.
+    implementation("de.femtopedia.dex2jar:dex-translator:2.4.38")
+    implementation("org.ow2.asm:asm:9.10.1")
+    // Profile avatars drawn from DiceBear's parts (SVG), MIT.
+    implementation("com.github.weisj:jsvg:1.6.1")
+    implementation("org.ow2.asm:asm-tree:9.10.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-javafx:1.11.0")
+    // NewPipe Extractor, which the official app ships: extensions such as YoutubeProvider (official repository) use it.
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+    // org.xmlpull.v1 is part of Android; extensions' settings screens reference it (42 of 587 scanned).
+    implementation("xmlpull:xmlpull:1.1.3.1")
+    // JavaFX 21 LTS (runs on the Java 21 Ubuntu ships); GPU-accelerated, CSS-styled UI.
+    // JavaFX ships per-system native code: build on Windows for the Windows version.
+    val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+    val mac = System.getProperty("os.name").startsWith("Mac", ignoreCase = true)
+    val arm = System.getProperty("os.arch") == "aarch64"
+    val fxPlatform = when {
+        windows -> "win"
+        mac -> if (arm) "mac-aarch64" else "mac"
+        arm -> "linux-aarch64"
+        else -> "linux"
+    }
+    for (module in listOf("base", "graphics", "controls")) {
+        implementation("org.openjfx:javafx-$module:21.0.8:$fxPlatform")
+    }
+    // Many streaming sites serve WebP posters, which JavaFX cannot decode itself.
+    implementation("com.github.usefulness:webp-imageio:0.11.0")
+    // Built-in player: libVLC 3 (from the system's VLC packages) through JNA.
+    implementation("uk.co.caprica:vlcj:4.12.1")
+    testImplementation(kotlin("test"))
+}
+
+application {
+    applicationName = "cloudstream-linux"
+    // Boot starts MainKt, with an installed update patch when there is one (Boot.java).
+    mainClass.set("com.lagradost.cloudstream3.linux.Boot")
+    applicationDefaultJvmArgs = listOf(
+        // Plugin bytecode comes from dex2jar and may reference Android classes we only stub.
+        "-XX:+UnlockDiagnosticVMOptions",
+        "-XX:-BytecodeVerificationRemote",
+        "--enable-native-access=ALL-UNNAMED",
+        "-Dstdout.encoding=UTF-8",
+        "-Dstderr.encoding=UTF-8",
+    )
+}
+
+tasks.test {
+    useJUnitPlatform()
+    // The tests load the example extension both as a real Dalvik .cs3 and as a cross-platform .jar.
+    val repo = project(":examples:InternetArchiveProvider").layout.buildDirectory.dir("repo")
+    val demo = project(":tests:DemoProvider").layout.buildDirectory.dir("repo")
+    dependsOn(":examples:InternetArchiveProvider:makeRepo", ":tests:DemoProvider:makeRepo")
+    systemProperty("example.repo", repo.get().asFile.absolutePath)
+    systemProperty("demo.repo", demo.get().asFile.absolutePath)
+    systemProperty("tests.dir", rootProject.file("tests").absolutePath)
+    systemProperty("cloudstream.home", layout.buildDirectory.dir("test-home").get().asFile.absolutePath)
+    // The mock sites run with Python; Windows calls it "python" (-Ptest.python=python).
+    systemProperty("test.python", (findProperty("test.python") as String?) ?: "python3")
+    // Windows: the VLC folder the app bundles (-PvlcDir=...), for the libVLC playback test.
+    (findProperty("vlcDir") as String?)?.let { systemProperty("jna.library.path", it); systemProperty("cs.vlc.dir", it) }
+    // Windows/Mac: the libmpv folder the app bundles (-PmpvDir=...), for the mpv playback test.
+    (findProperty("mpvDir") as String?)?.let { systemProperty("cs.mpv.dir", it) }
+    jvmArgs("-XX:+UnlockDiagnosticVMOptions", "-XX:-BytecodeVerificationRemote")
+}
+
+// Self-contained .deb (bundles a Java runtime) built with the JDK's jpackage:
+//   ./gradlew :app:packageDeb  ->  app/build/jpackage/cloudstream-linux_<version>_amd64.deb
+val packageDeb by tasks.registering(Exec::class) {
+    group = "distribution"
+    dependsOn(tasks.installDist)
+    val lib = layout.buildDirectory.dir("install/cloudstream-linux/lib")
+    val out = layout.buildDirectory.dir("jpackage")
+    val resources = layout.buildDirectory.dir("jpackage-resources")
+    val packaging = rootProject.file("packaging/linux")
+    doFirst {
+        out.get().asFile.deleteRecursively()
+        val res = resources.get().asFile.apply { mkdirs() }
+        // jpackage picks up <name>.desktop from --resource-dir, so the link handler is registered on install.
+        res.resolve("cloudstream-linux.desktop").writeText(
+            packaging.resolve("cloudstream-linux.desktop").readText()
+                .replace("@EXEC@", "/opt/cloudstream-linux/bin/cloudstream-linux")
+                .replace("@ICON@", "/opt/cloudstream-linux/lib/cloudstream-linux.png")
+        )
+    }
+    commandLine(buildList {
+        // -PjpackageType=app-image builds the unpacked app without dpkg/fakeroot.
+        val type = (findProperty("jpackageType") as String?) ?: "deb"
+        addAll(listOf("jpackage", "--type", type, "--name", "cloudstream-linux", "--app-version", "2.0.0"))
+        addAll(listOf("--input", lib.get().asFile.path, "--main-jar", "app.jar"))
+        addAll(listOf("--main-class", application.mainClass.get(), "--dest", out.get().asFile.path))
+        addAll(listOf("--resource-dir", resources.get().asFile.path))
+        addAll(listOf("--icon", packaging.resolve("cloudstream-linux.png").path))
+        addAll(listOf("--description", "Stream Goat: movies, series, anime and Live TV from CloudStream extensions"))
+        addAll(listOf("--jlink-options", "--strip-debug --no-man-pages --no-header-files --strip-native-commands"))
+        // Android gives extensions roughly java.base; the rest is for Swing, TLS, Jackson, Rhino and okhttp.
+        addAll(listOf("--add-modules", listOf(
+            "java.base", "java.desktop", "java.logging", "java.management", "java.naming", "java.net.http",
+            "java.prefs", "java.scripting", "java.sql", "java.xml", "jdk.charsets", "jdk.crypto.ec",
+            "jdk.localedata", "jdk.unsupported", "jdk.zipfs", "jdk.httpserver",
+        ).joinToString(",")))
+        if (type == "deb") {
+            addAll(listOf("--linux-shortcut", "--linux-menu-group", "AudioVideo;Video", "--linux-app-category", "video"))
+            addAll(listOf("--linux-deb-maintainer", "cloudstream-linux@users.noreply.github.com"))
+            addAll(listOf("--linux-package-deps", "libvlc5, vlc-plugin-base, libmpv2 | libmpv1"))
+        }
+        application.applicationDefaultJvmArgs.forEach { addAll(listOf("--java-options", it)) }
+    })
+}
+
+// Windows: the app image (Stream Goat\Stream Goat.exe with its own Java runtime and VLC) and the .msi installer,
+// built with the JDK's jpackage on Windows (CI: the "windows" job in .github/workflows/build.yml).
+//   ./gradlew :app:packageWindows -PvlcDir=C:\path\to\vlc                 -> build\jpackage-win\Stream Goat\
+//   ./gradlew :app:packageWindows -PvlcDir=... -PjpackageType=msi          -> build\jpackage-win\Stream Goat-<v>.msi
+val packageWindows by tasks.registering(Exec::class) {
+    group = "distribution"
+    dependsOn(tasks.installDist)
+    val lib = layout.buildDirectory.dir("install/cloudstream-linux/lib")
+    val input = layout.buildDirectory.dir("jpackage-win-input")
+    val out = layout.buildDirectory.dir("jpackage-win")
+    val version = file("src/main/kotlin/com/lagradost/cloudstream3/linux/ui/AppWindow.kt").readText()
+        .let { Regex("VERSION = \"([0-9.]+)").find(it)!!.groupValues[1] }
+    val type = (findProperty("jpackageType") as String?) ?: "app-image"
+    doFirst {
+        val inDir = input.get().asFile.apply { deleteRecursively(); mkdirs() }
+        lib.get().asFile.copyRecursively(inDir)
+        // VLC for Windows (libvlc.dll, libvlccore.dll, plugins\) goes into <app>\app\vlc; see Os.bundledVlcDir.
+        (findProperty("vlcDir") as String?)?.let { file(it).copyRecursively(inDir.resolve("vlc")) }
+        // libmpv (the main player, see ui/Mpv.kt) goes into <app>/mpv.
+        (findProperty("mpvDir") as String?)?.let { file(it).copyRecursively(inDir.resolve("mpv")) }
+        if (type == "app-image") out.get().asFile.deleteRecursively()
+    }
+    commandLine(buildList {
+        addAll(listOf("jpackage", "--type", type, "--name", "Stream Goat", "--app-version", version))
+        addAll(listOf("--vendor", "Syed Ali Hamza", "--dest", out.get().asFile.path))
+        addAll(listOf("--description", "Stream Goat: movies, series, anime and Live TV from CloudStream extensions"))
+        if (type == "app-image") {
+            addAll(listOf("--input", input.get().asFile.path, "--main-jar", "app.jar", "--main-class", application.mainClass.get()))
+            addAll(listOf("--icon", rootProject.file("packaging/windows/cloudstream.ico").path))
+            // A second launcher with a console window for the command line (streamgoat-cli.exe doctor, install…).
+            addAll(listOf("--add-launcher", "streamgoat-cli=" + rootProject.file("packaging/windows/cli-launcher.properties").path))
+            addAll(listOf("--jlink-options", "--strip-debug --no-man-pages --no-header-files --strip-native-commands"))
+            addAll(listOf("--add-modules", listOf(
+                "java.base", "java.desktop", "java.logging", "java.management", "java.naming", "java.net.http",
+                "java.prefs", "java.scripting", "java.sql", "java.xml", "jdk.charsets", "jdk.crypto.ec",
+                "jdk.localedata", "jdk.unsupported", "jdk.zipfs", "jdk.httpserver",
+            ).joinToString(",")))
+            application.applicationDefaultJvmArgs.forEach { addAll(listOf("--java-options", it)) }
+        } else {
+            // The installer wraps the app image built first: per-user (no admin prompt), Start menu and desktop
+            // shortcuts, upgrades in place (the upgrade code never changes).
+            addAll(listOf("--app-image", out.get().asFile.resolve("Stream Goat").path))
+            addAll(listOf("--win-per-user-install", "--win-menu", "--win-menu-group", "Stream Goat", "--win-shortcut"))
+            addAll(listOf("--win-upgrade-uuid", "6f1c2b9e-4d1a-4c2e-9a57-3e5b8d0c7a41"))
+            addAll(listOf("--about-url", "https://github.com/sherazi5110/stream-goat"))
+        }
+    })
+}
+
+// macOS (Apple Silicon): Stream Goat.app with its own Java runtime and VLC, and a .dmg, built with the JDK's
+// jpackage on a Mac (CI: .github/workflows/macos.yml). The VLC folder is VLC.app's Contents/MacOS (lib/, plugins/).
+//   ./gradlew :app:packageMac -PvlcDir=/path/to/vlc                      -> build/jpackage-mac/Stream Goat.app
+//   ./gradlew :app:packageMac -PvlcDir=... -PjpackageType=dmg             -> build/jpackage-mac/Stream Goat-<v>.dmg
+val packageMac by tasks.registering(Exec::class) {
+    group = "distribution"
+    dependsOn(tasks.installDist)
+    val lib = layout.buildDirectory.dir("install/cloudstream-linux/lib")
+    val input = layout.buildDirectory.dir("jpackage-mac-input")
+    val out = layout.buildDirectory.dir("jpackage-mac")
+    val version = file("src/main/kotlin/com/lagradost/cloudstream3/linux/ui/AppWindow.kt").readText()
+        .let { Regex("VERSION = \"([0-9.]+)").find(it)!!.groupValues[1] }
+    val type = (findProperty("jpackageType") as String?) ?: "app-image"
+    doFirst {
+        val inDir = input.get().asFile.apply { deleteRecursively(); mkdirs() }
+        lib.get().asFile.copyRecursively(inDir)
+        // VLC's lib/ and plugins/ go into Stream Goat.app/Contents/app/vlc; see Os.bundledVlcDir.
+        (findProperty("vlcDir") as String?)?.let { file(it).copyRecursively(inDir.resolve("vlc")) }
+        // libmpv (the main player, see ui/Mpv.kt) goes into <app>/mpv.
+        (findProperty("mpvDir") as String?)?.let { file(it).copyRecursively(inDir.resolve("mpv")) }
+        if (type == "app-image") out.get().asFile.deleteRecursively()
+    }
+    commandLine(buildList {
+        addAll(listOf("jpackage", "--type", type, "--name", "Stream Goat", "--app-version", version))
+        addAll(listOf("--vendor", "Syed Ali Hamza", "--dest", out.get().asFile.path))
+        addAll(listOf("--description", "Stream Goat: movies, series, anime and Live TV from CloudStream extensions"))
+        if (type == "app-image") {
+            addAll(listOf("--input", input.get().asFile.path, "--main-jar", "app.jar", "--main-class", application.mainClass.get()))
+            addAll(listOf("--icon", rootProject.file("packaging/macos/StreamGoat.icns").path))
+            addAll(listOf("--mac-package-identifier", "io.github.sherazi5110.streamgoat", "--mac-package-name", "Stream Goat"))
+            addAll(listOf("--mac-app-category", "public.app-category.entertainment"))
+            addAll(listOf("--jlink-options", "--strip-debug --no-man-pages --no-header-files --strip-native-commands"))
+            addAll(listOf("--add-modules", listOf(
+                "java.base", "java.desktop", "java.logging", "java.management", "java.naming", "java.net.http",
+                "java.prefs", "java.scripting", "java.sql", "java.xml", "jdk.charsets", "jdk.crypto.ec",
+                "jdk.localedata", "jdk.unsupported", "jdk.zipfs", "jdk.httpserver",
+            ).joinToString(",")))
+            application.applicationDefaultJvmArgs.forEach { addAll(listOf("--java-options", it)) }
+        } else {
+            // The .dmg wraps the app image built (and signed) first, with a link to Applications to drag it to.
+            addAll(listOf("--app-image", out.get().asFile.resolve("Stream Goat.app").path))
+        }
+    })
+}
+
+// Google Drive backup: the project's Google sign-in client, from the environment (GitHub secrets
+// GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET, see docs/google-drive-setup.md), into a resource read by CloudConfig.
+val cloudConfig = tasks.register("cloudConfig") {
+    val out = layout.buildDirectory.dir("generated/cloud")
+    val id = providers.environmentVariable("GOOGLE_CLIENT_ID").orElse("")
+    val secret = providers.environmentVariable("GOOGLE_CLIENT_SECRET").orElse("")
+    // WeTrakr sync: the app key of the Stream Goat app on wetrakr.com (GitHub secret WETRAKR_CLIENT_ID).
+    val wetrakr = providers.environmentVariable("WETRAKR_CLIENT_ID").orElse("")
+    inputs.property("id", id)
+    inputs.property("secret", secret)
+    inputs.property("wetrakr", wetrakr)
+    outputs.dir(out)
+    doLast {
+        out.get().file("stream-goat-cloud.properties").asFile.apply { parentFile.mkdirs() }
+            .writeText("GOOGLE_CLIENT_ID=${id.get()}\nGOOGLE_CLIENT_SECRET=${secret.get()}\nWETRAKR_CLIENT_ID=${wetrakr.get()}\n")
+    }
+}
+// Update patches (Boot.java, Updates): which build this is, and the certificate patches must be signed with
+// (the GitHub builds export it from the signing key: STREAMGOAT_UPDATE_CERT; without it patches are off).
+val updateConfig = tasks.register("updateConfig") {
+    val out = layout.buildDirectory.dir("generated/update")
+    val sha = providers.environmentVariable("GITHUB_SHA").orElse("dev")
+    val cert = providers.environmentVariable("STREAMGOAT_UPDATE_CERT").orElse("")
+    inputs.property("sha", sha)
+    inputs.property("cert", cert)
+    outputs.dir(out)
+    doLast {
+        val dir = out.get().asFile.apply { deleteRecursively(); mkdirs() }
+        dir.resolve("stream-goat-build.properties").writeText("build=${sha.get().take(12)}\n")
+        cert.get().takeIf { it.isNotBlank() }?.let(::file)?.takeIf { it.isFile }?.copyTo(dir.resolve("stream-goat-update.pem"))
+    }
+}
+// Test builds send developer logs to Sentry (DevLog): the project's DSN (public; GitHub variable SENTRY_DSN) and
+// whether this is a test build (STREAMGOAT_TEST_BUILD=true on the picture-keys branch).
+val devLogConfig = tasks.register("devLogConfig") {
+    val out = layout.buildDirectory.dir("generated/devlog")
+    val dsn = providers.environmentVariable("SENTRY_DSN").orElse("")
+    val test = providers.environmentVariable("STREAMGOAT_TEST_BUILD").orElse("false")
+    inputs.property("dsn", dsn)
+    inputs.property("test", test)
+    outputs.dir(out)
+    doLast {
+        out.get().file("stream-goat-devlog.properties").asFile.apply { parentFile.mkdirs() }.writeText("dsn=${dsn.get()}\ntest=${test.get()}\n")
+    }
+}
+sourceSets.main { resources.srcDir(cloudConfig); resources.srcDir(updateConfig); resources.srcDir(devLogConfig) }
