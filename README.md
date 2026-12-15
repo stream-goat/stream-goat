@@ -71,21 +71,6 @@ library and downloads carry over.)*
 - **Report a glitch:** shake the phone, press F12 (⌘⇧R on a Mac) or use the menu. It opens a filled-in GitHub issue
   with a screenshot; nothing is sent by the app. If the app closed unexpectedly, it offers the report next time.
 
-## Screenshots
-
-Taken on an Android tablet with 12.0; the TV and the computer apps look the same.
-
-| | |
-|---|---|
-| ![Home in Rose Glass](docs/screenshots/home.jpg) | ![Home in Aurora Glass](docs/screenshots/home-aurora.jpg) |
-| ![Home in Crimson](docs/screenshots/home-crimson.jpg) | ![Home in Deep Sea](docs/screenshots/home-deep-sea.jpg) |
-| ![Home in Emerald](docs/screenshots/home-emerald.jpg) | ![Sports: choose the game, live scores and the match schedule](docs/screenshots/sports.jpg) |
-| ![Music, with the player beside the list](docs/screenshots/music.jpg) | ![YouTube](docs/screenshots/youtube.jpg) |
-| ![Settings: Appearance (themes, colours, language)](docs/screenshots/settings-appearance.jpg) | ![Settings: Player](docs/screenshots/settings-player.jpg) |
-| ![Settings: Metadata & integrations (MDBList, TMDB)](docs/screenshots/settings-metadata.jpg) | ![Settings: Music](docs/screenshots/settings-music.jpg) |
-| ![Settings: Profiles](docs/screenshots/settings-profiles.jpg) | ![Settings: YouTube](docs/screenshots/settings-youtube.jpg) |
-| ![About](docs/screenshots/about.jpg) | |
-
 ## Install
 
 [View all releases](../../releases)
@@ -102,6 +87,21 @@ a newer installer updates in place.
 Use the Apple Silicon `.dmg` on Macs with an M1 chip or newer, and the Intel `.dmg` on Macs with an Intel chip (from 12.0).
 The app isn't signed with an Apple certificate yet: the first time, macOS blocks it. Open **System Settings → Privacy &
 Security**, scroll down and click **Open Anyway** (once).
+
+## Screenshots
+
+Taken on an Android tablet with 12.0; the TV and the computer apps look the same.
+
+| | |
+|---|---|
+| ![Home in Rose Glass](docs/screenshots/home.jpg) | ![Home in Aurora Glass](docs/screenshots/home-aurora.jpg) |
+| ![Home in Crimson](docs/screenshots/home-crimson.jpg) | ![Home in Deep Sea](docs/screenshots/home-deep-sea.jpg) |
+| ![Home in Emerald](docs/screenshots/home-emerald.jpg) | ![Sports: choose the game, live scores and the match schedule](docs/screenshots/sports.jpg) |
+| ![Music, with the player beside the list](docs/screenshots/music.jpg) | ![YouTube](docs/screenshots/youtube.jpg) |
+| ![Settings: Appearance (themes, colours, language)](docs/screenshots/settings-appearance.jpg) | ![Settings: Player](docs/screenshots/settings-player.jpg) |
+| ![Settings: Metadata & integrations (MDBList, TMDB)](docs/screenshots/settings-metadata.jpg) | ![Settings: Music](docs/screenshots/settings-music.jpg) |
+| ![Settings: Profiles](docs/screenshots/settings-profiles.jpg) | ![Settings: YouTube](docs/screenshots/settings-youtube.jpg) |
+| ![About](docs/screenshots/about.jpg) | |
 
 ## License
 
